@@ -66,6 +66,59 @@ def _count_lang_chars(text, lang):
     return len(text)
 
 
+_MATH_FUNCS = frozenset({
+    'sin', 'cos', 'tan', 'cot', 'sec', 'csc',
+    'arcsin', 'arccos', 'arctan', 'asin', 'acos', 'atan',
+    'sinh', 'cosh', 'tanh', 'log', 'ln', 'lg', 'exp',
+    'lim', 'sup', 'inf', 'det', 'dim', 'gcd', 'lcm', 'mod', 'sqrt',
+    'argmax', 'argmin', 'sgn', 'erf', 'deg', 'rad',
+})
+_COMMON_2CHAR_WORDS = frozenset({
+    'ok', 'no', 'on', 'go', 'up', 'in', 'to', 'by', 'or', 'of', 'at', 'as',
+    'is', 'it', 'if', 'do', 'be', 'we', 'us', 'my', 'me', 'an', 'so', 'hi',
+    'hd', 'sd', 'tv', 'ai', 'ui', 'ux', 'pc', 'os', 'id', 'ip', 'io', 'qa',
+    'hr', 'pr', 'ad', 'uk', 'cn', 'jp', 'kr', 'eu', 'gb', 'mb', 'kb',
+})
+_re_math_unicode = re.compile(r'[√∫∬∮∑∏∂∇∞≈≤≥≠≪≫∝±÷×²³⁴⁵⁶⁷⁸⁹⁰¹⁻⁺α-ωΑ-Ωℏ]')
+
+
+def _is_math_expression(t):
+    """判断是否为数学/物理公式片段（如 a = h/p、= arcsin、hc、a√E2+2mec2E、av 2mE），避免误翻译并覆盖公式。"""
+    if not t or _re_chinese.search(t):
+        return False
+    words = re.findall(r'[a-zA-Z]+', t)
+    prose_words = [w for w in words if len(w) >= 4 and w.lower() not in _MATH_FUNCS]
+    # 含 2 个及以上常规英文词属于正文句子，不按公式过滤
+    if len(prose_words) >= 2:
+        return False
+
+    # 1. 含数学专用符号或希腊字母（√ ∫ ∑ ≈ ≤ ≥ ≪ α-ω λ θ 等）
+    if _re_math_unicode.search(t):
+        return True
+    # 2. 含等号的简短代数方程（如 a = h/p, t = arcsin, = arcsin, E = mc2）
+    if '=' in t and len(prose_words) == 0:
+        return True
+    # 3. 纯数学函数表达式（如 arcsin, sin x, cos(t), ln x）
+    if words and any(w.lower() in _MATH_FUNCS for w in words) and all(
+        len(w) <= 2 or w.lower() in _MATH_FUNCS for w in words
+    ):
+        return True
+    # 4. 紧凑代数/物理项：含 +/^/* 运算，或数字与字母紧连（如 avE2+2mec2E, av 2mE, 2m0c2Ek）且无普通英文词
+    if len(prose_words) == 0 and len(t) <= 36:
+        if any(op in t for op in ('+', '^', '*')) and re.search(r'[a-zA-Z]', t):
+            return True
+        if re.match(r'^[a-zA-Z0-9_()^]{1,6}\s*/\s*[a-zA-Z0-9_()^]{1,6}$', t):
+            parts = [p.strip('()^') for p in t.split('/', 1)]
+            if all(len(p) <= 2 or any(ch.isdigit() for ch in p) for p in parts):
+                return True
+        if re.search(r'(?:\d[a-zA-Z]|[a-zA-Z]\d)', t) and not re.search(r'[a-z]{3,}', t):
+            return True
+    # 5. 两字母非英语常用词（如 hc, mv, dx, dt, av, mc）多为物理/数学乘积变量
+    if len(t) == 2 and t.isascii() and t.isalpha() and t.lower() not in _COMMON_2CHAR_WORDS:
+        return True
+    return False
+
+
 def _is_url_or_meaningless(text):
     """判断是否为 URL、路径、代码片段等无需翻译的内容"""
     if not text:
@@ -104,6 +157,9 @@ def _is_url_or_meaningless(text):
         return True
     # 简单代码赋值语句（如 spam = 1, text = "# ..."）
     if re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*\s*=\s*[\d\'"#\[\{(]', t):
+        return True
+    # 数学/物理公式片段（避免把公式误翻为"反正弦"或用纯文本遮盖 LaTeX 排版）
+    if _is_math_expression(t):
         return True
     return False
 

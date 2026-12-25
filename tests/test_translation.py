@@ -165,6 +165,15 @@ class TestLocalOfflineAndDPI(unittest.TestCase):
         self.assertTrue(_is_url_or_meaningless('spam = 1'))
         self.assertTrue(_is_url_or_meaningless('text = "# hello"'))
         self.assertFalse(_is_url_or_meaningless('Real-time screen-content video compression works well.'))
+        # Math / physics formulas must NOT be translated or overwritten
+        for formula in (
+            'a = h/p', 't = arcsin', '= arcsin', 'hc', 'a√E2+2mec2E',
+            'avE2+2mec2E', 'av 2mE', 'sin θ = λ', 'Δpx = h/λ²', 'E ≪ mec²',
+        ):
+            self.assertTrue(_is_url_or_meaningless(formula), f'Expected formula to be skipped: {formula}')
+        # Real UI labels, buttons, and English prose with numbers must NOT be skipped
+        for valid in ('OK', 'Go', 'On', 'No', 'Yes/No', 'Main 10 profile', 'Audio Bitrate', 'By Hannah Park · Published October 14, 2026'):
+            self.assertFalse(_is_url_or_meaningless(valid), f'Expected valid text to be kept: {valid}')
 
     def test_overlay_2col_isolation_nav_and_multiline_align(self):
         from PySide6.QtWidgets import QApplication
@@ -236,13 +245,20 @@ class TestLocalOfflineAndDPI(unittest.TestCase):
         bar = FloatingActionBar()
         bar.set_texts(orig, trans)
         bar.position_near_rect(100, 100, 400, 200)
+        geo0 = bar.geometry()
+        bar.set_status('OCR 识别中...')
+        self.assertEqual(bar.geometry(), geo0)
+        bar.set_status('内容无变化，跳过翻译（超长提示文本）')
+        self.assertEqual(bar.geometry(), geo0)
         toggled = []
         bar.realtime_toggled.connect(toggled.append)
         bar.set_realtime(False)
         self.assertIn('关', bar.btn_realtime.text())
+        self.assertEqual(bar.geometry(), geo0)
         bar._on_realtime_clicked()
         self.assertEqual(toggled, [True])
         self.assertIn('开', bar.btn_realtime.text())
+        self.assertEqual(bar.geometry(), geo0)
         ad_toggled = []
         bar.auto_dismiss_toggled.connect(ad_toggled.append)
         bar.set_auto_dismiss(True)
@@ -250,9 +266,12 @@ class TestLocalOfflineAndDPI(unittest.TestCase):
         bar._on_auto_dismiss_clicked()
         self.assertEqual(ad_toggled, [False])
         self.assertIn('关', bar.btn_auto_dismiss.text())
+        self.assertEqual(bar.geometry(), geo0)
         bar._copy_orig()
+        self.assertEqual(bar.geometry(), geo0)
         self.assertEqual(QGuiApplication.clipboard().text(), 'High Efficiency Video Coding\n\nMain 10 profile')
         bar._copy_trans()
+        self.assertEqual(bar.geometry(), geo0)
         self.assertEqual(QGuiApplication.clipboard().text(), '高效视频编码\n\n主 10 配置文件')
         bar.close()
 
@@ -297,6 +316,18 @@ class TestLocalOfflineAndDPI(unittest.TestCase):
         ]
         merged = merge_article_items(items, bg_colors=[(15, 15, 15), (15, 15, 15)], fg_colors=['#58B4FF', None])
         self.assertEqual(len(merged), 2)
+        # 1 heading + 1 merged 4-line paragraph: heading must get larger font tier than body
+        from PySide6.QtWidgets import QApplication
+        from shiyi.ui.overlay import TranslationOverlay
+        app = QApplication.instance() or QApplication([])
+        ov = TranslationOverlay()
+        ov.set_geometry(0, 0, 800, 400)
+        h_box = [[40, 40], [500, 40], [500, 70], [40, 70]]
+        p_box = [[40, 90], [600, 90], [600, 162], [40, 162]]
+        ov.begin_batch(2, boxes=[h_box, p_box], line_heights=[30.0, 16.0])
+        self.assertAlmostEqual(ov._body_h, 16.0)
+        self.assertGreater(ov._tier_font_px(30.0), ov._tier_font_px(16.0))
+        ov.close()
 
 
 if __name__ == '__main__':

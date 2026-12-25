@@ -124,26 +124,32 @@ class FloatingActionBar(QWidget):
         lay.setSpacing(6)
 
         self.lbl_status = QLabel(tr('识别中...'))
+        self.lbl_status.setFixedWidth(96)
+        self.lbl_status.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.lbl_status)
 
         self.btn_copy_trans = QPushButton(tr('复制译文'))
         self.btn_copy_trans.setObjectName('btnPrimary')
+        self.btn_copy_trans.setFixedWidth(72)
         self.btn_copy_trans.setCursor(Qt.PointingHandCursor)
         self.btn_copy_trans.clicked.connect(self._copy_trans)
         lay.addWidget(self.btn_copy_trans)
 
         self.btn_copy_orig = QPushButton(tr('复制原文'))
+        self.btn_copy_orig.setFixedWidth(72)
         self.btn_copy_orig.setCursor(Qt.PointingHandCursor)
         self.btn_copy_orig.clicked.connect(self._copy_orig)
         lay.addWidget(self.btn_copy_orig)
 
         self.btn_extract = QPushButton(tr('提取文字'))
+        self.btn_extract.setFixedWidth(68)
         self.btn_extract.setCursor(Qt.PointingHandCursor)
         self.btn_extract.clicked.connect(self.open_extract_requested.emit)
         lay.addWidget(self.btn_extract)
 
         self.btn_realtime = QPushButton(tr('实时: 关'))
         self.btn_realtime.setObjectName('btnRealtime')
+        self.btn_realtime.setFixedWidth(68)
         self.btn_realtime.setCursor(Qt.PointingHandCursor)
         self.btn_realtime.setToolTip(tr('切换单次翻译 / 实时持续刷新'))
         self.btn_realtime.clicked.connect(self._on_realtime_clicked)
@@ -151,24 +157,28 @@ class FloatingActionBar(QWidget):
 
         self.btn_auto_dismiss = QPushButton(tr('点退: 开'))
         self.btn_auto_dismiss.setObjectName('btnAutoDismiss')
+        self.btn_auto_dismiss.setFixedWidth(68)
         self.btn_auto_dismiss.setCursor(Qt.PointingHandCursor)
         self.btn_auto_dismiss.setToolTip(tr('点击页面/超链接后自动退出翻译浮层（单次模式生效）'))
         self.btn_auto_dismiss.clicked.connect(self._on_auto_dismiss_clicked)
         lay.addWidget(self.btn_auto_dismiss)
 
         self.btn_resnip = QPushButton(tr('重截'))
+        self.btn_resnip.setFixedWidth(48)
         self.btn_resnip.setCursor(Qt.PointingHandCursor)
         self.btn_resnip.clicked.connect(self.resnip_requested.emit)
         lay.addWidget(self.btn_resnip)
 
         self.btn_close = QPushButton('✕')
         self.btn_close.setObjectName('btnClose')
+        self.btn_close.setFixedWidth(30)
         self.btn_close.setCursor(Qt.PointingHandCursor)
         self.btn_close.setToolTip(tr('关闭浮层'))
         self.btn_close.clicked.connect(self.close_requested.emit)
         lay.addWidget(self.btn_close)
 
         outer.addWidget(pill)
+        self.setFixedSize(self.sizeHint())
         self._flash_timer = QTimer(self)
         self._flash_timer.setSingleShot(True)
         self._flash_timer.timeout.connect(self._restore_btn_labels)
@@ -179,10 +189,11 @@ class FloatingActionBar(QWidget):
         exclude_from_capture(self)
 
     def set_status(self, text):
-        self.lbl_status.setText(text)
-        self.adjustSize()
-        if self._region:
-            self.position_near_rect(*self._region)
+        # 固定宽度截断显示，绝不触发 adjustSize/重新定位，彻底杜绝功能栏左右跳动
+        fm = self.lbl_status.fontMetrics()
+        elided = fm.elidedText(str(text), Qt.ElideRight, self.lbl_status.width() - 6)
+        self.lbl_status.setText(elided)
+        self.lbl_status.setToolTip(str(text))
 
     def set_realtime(self, enabled):
         self._realtime = bool(enabled)
@@ -190,9 +201,6 @@ class FloatingActionBar(QWidget):
         self.btn_realtime.setProperty('active', 'true' if self._realtime else 'false')
         self.btn_realtime.style().unpolish(self.btn_realtime)
         self.btn_realtime.style().polish(self.btn_realtime)
-        self.adjustSize()
-        if self._region:
-            self.position_near_rect(*self._region)
 
     def _on_realtime_clicked(self):
         self.set_realtime(not self._realtime)
@@ -204,9 +212,6 @@ class FloatingActionBar(QWidget):
         self.btn_auto_dismiss.setProperty('active', 'true' if self._auto_dismiss else 'false')
         self.btn_auto_dismiss.style().unpolish(self.btn_auto_dismiss)
         self.btn_auto_dismiss.style().polish(self.btn_auto_dismiss)
-        self.adjustSize()
-        if self._region:
-            self.position_near_rect(*self._region)
 
     def _on_auto_dismiss_clicked(self):
         self.set_auto_dismiss(not self._auto_dismiss)
@@ -222,7 +227,6 @@ class FloatingActionBar(QWidget):
 
     def position_near_rect(self, rx, ry, rw, rh):
         self._region = (rx, ry, rw, rh)
-        self.adjustSize()
         bw, bh = self.width(), self.height()
         screen = QGuiApplication.primaryScreen().availableGeometry()
         x = rx + rw - bw
@@ -239,7 +243,7 @@ class FloatingActionBar(QWidget):
         if not txt:
             return
         QGuiApplication.clipboard().setText(txt)
-        self.btn_copy_orig.setText(tr('已复制原文 ✓'))
+        self.btn_copy_orig.setText(tr('已复制 ✓'))
         self._flash_timer.start(1200)
 
     def _copy_trans(self):
@@ -247,7 +251,7 @@ class FloatingActionBar(QWidget):
         if not txt:
             return
         QGuiApplication.clipboard().setText(txt)
-        self.btn_copy_trans.setText(tr('已复制译文 ✓'))
+        self.btn_copy_trans.setText(tr('已复制 ✓'))
         self._flash_timer.start(1200)
 
     def _restore_btn_labels(self):

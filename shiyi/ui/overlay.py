@@ -97,6 +97,7 @@ class TranslationOverlay(QWidget):
         self._body_h = None
         self._body_px = None
         if boxes:
+            weighted_heights = []
             for idx, b in enumerate(boxes):
                 if not b:
                     continue
@@ -104,12 +105,17 @@ class TranslationOverlay(QWidget):
                 ys = [p[1] for p in b]
                 rect = (min(xs), min(ys), max(xs), max(ys))
                 self._batch_rects.append(rect)
+                box_h = max(1.0, rect[3] - rect[1])
                 lh = (line_heights[idx] if (line_heights and idx < len(line_heights) and line_heights[idx])
-                      else (rect[3] - rect[1]))
+                      else box_h)
                 self._batch_line_heights.append(lh)
                 key = (round(rect[0]), round(rect[1]), round(rect[2]), round(rect[3]))
                 self._lh_map[key] = lh
-            heights = sorted(h for h in self._batch_line_heights if h >= 8)
+                if lh >= 8:
+                    # 合并后的多行段落按大致行数计权，避免「1标题+1段落」误把标题当正文字号基准
+                    n_lines = max(1, min(12, int(round(box_h / max(1.0, lh)))))
+                    weighted_heights.extend([lh] * n_lines)
+            heights = sorted(weighted_heights)
             if heights:
                 self._body_h = heights[len(heights) // 2]
                 font_scale = int(config.get('font_scale', 86)) / 100.0

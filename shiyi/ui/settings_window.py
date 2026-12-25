@@ -2738,10 +2738,11 @@ class SettingsWindow(QWidget):
         if enabled:
             self._stop_click_watch()
             self._abort_snapshot_worker()
+            already_shown = bool(self.overlay.labels)
             self._snapshot_active = False
-            self.start_translation(show_tray_tip=False)
+            self.start_translation(show_tray_tip=False, seed_current_frame=already_shown)
             self.float_bar.set_realtime(True)
-            self.float_bar.set_status(tr('实时刷新中...'))
+            self.float_bar.set_status(tr('实时监控中'))
             self.float_bar.show()
             self.float_bar.raise_()
         else:
@@ -2749,7 +2750,7 @@ class SettingsWindow(QWidget):
                 self.stop_translation(keep_overlay=True, show_main=False)
             self._snapshot_active = True
             self.float_bar.set_realtime(False)
-            self.float_bar.set_status(tr('已切为单次模式'))
+            self.float_bar.set_status(tr('单次模式'))
             self.float_bar.show()
             self.float_bar.raise_()
             self._start_click_watch()
@@ -3067,7 +3068,25 @@ class SettingsWindow(QWidget):
                 mode=self.mode, region=self.region, target_hwnd=self.target_hwnd,
             )
 
-    def start_translation(self, show_tray_tip=True):
+    def _capture_mode_frame_hash(self):
+        """对当前模式区域做 1ms 轻量哈希，静态画面直接跳过 OCR 避免闪烁与耗电。"""
+        try:
+            if self.mode == 'region' and self.region:
+                from shiyi.capture import get_dpi_scale, logical_to_physical_rect
+                px, py, pw, ph = logical_to_physical_rect(*self.region, get_dpi_scale())
+                img = capture_region(px, py, pw, ph)
+            elif self.mode == 'window' and self.target_hwnd:
+                px, py, pw, ph = get_window_rect(self.target_hwnd)
+                if pw <= 0 or ph <= 0:
+                    return None
+                img = capture_region(px, py, pw, ph)
+            else:
+                img = capture_fullscreen()
+            return frame_hash(img)
+        except Exception:
+            return None
+
+    def start_translation(self, show_tray_tip=True, seed_current_frame=False):
         self._stop_click_watch()
         self.running = True
         self._sync_toggle_button_label()
@@ -3099,8 +3118,9 @@ class SettingsWindow(QWidget):
         self.hide()
         self.float_bar.set_realtime(True)
         self.float_bar.set_auto_dismiss(config.get('auto_dismiss_on_click', True))
-        self.float_bar.set_status(tr('实时翻译中...'))
-        self._position_float_bar_for_mode()
+        self.float_bar.set_status(tr('实时监控中'))
+        if not self.float_bar.isVisible():
+            self._position_float_bar_for_mode()
         self.float_bar.show()
         self.float_bar.raise_()
         if show_tray_tip:
@@ -3108,7 +3128,7 @@ class SettingsWindow(QWidget):
                 tr('时译'), tr('实时翻译已开始，主窗口已隐藏到托盘'),
                 QSystemTrayIcon.Information, 2500
             )
-        self._last_frame_hash = None
+        self._last_frame_hash = self._capture_mode_frame_hash() if seed_current_frame else None
         self._pending_change_frames = 0  # 连续变化帧计数
         self._dispatch_started_at = None
         self._last_process_ms = 500  # 上次处理耗时估计，用于动态间隔
@@ -3126,7 +3146,8 @@ class SettingsWindow(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.check_and_dispatch)
         self.timer.start(self._base_interval)
-        self.check_and_dispatch()
+        if not seed_current_frame:
+            self.check_and_dispatch()
 
     def stop_translation(self, keep_overlay=False, show_main=True):
         self.running = False
@@ -3209,24 +3230,18 @@ class SettingsWindow(QWidget):
             return
         if self.worker and self.worker.isRunning():
             return
-        # 字幕场景（选区/窗口）：跳过画面变化检测，直接触发
         is_subtitle_mode = self.mode in ('region', 'window')
-        if not is_subtitle_mode and config.get('frame_hash', True):
-            try:
-                img = capture_fullscreen()
-            except Exception:
+        if config.get('frame_hash', True):
+            cur_hash = self._capture_mode_frame_hash()
+            if cur_hash is None:
                 return
-            # 全屏模式：保留画面变化检测，避免鼠标/时钟微小变化触发
-            cur_hash = frame_hash(img)
             if self._last_frame_hash is not None:
                 dist = frame_hash_distance(cur_hash, self._last_frame_hash)
-                # 画面变化阈值从 config 读取（值越小越敏感）
-                frame_thresh = int(config.get('frame_hash_threshold', 4))
+                frame_thresh = 2 if is_subtitle_mode else int(config.get('frame_hash_threshold', 4))
                 if dist < frame_thresh:
                     self._pending_change_frames = 0
                     return
-                # 帧确认数从 config 读取
-                confirm_frames = int(config.get('frame_confirm_frames', 2))
+                confirm_frames = 1 if is_subtitle_mode else int(config.get('frame_confirm_frames', 2))
                 self._pending_change_frames += 1
                 if self._pending_change_frames < confirm_frames:
                     self._last_frame_hash = cur_hash
@@ -3277,7 +3292,14 @@ class SettingsWindow(QWidget):
     def on_status(self, msg):
         self.status_label.setText(msg)
         if self.running and self.float_bar.isVisible():
-            self.float_bar.set_status(msg)
+            if '翻译中' in msg:
+                self.float_bar.set_status(tr('翻译更新中...'))
+            elif '完成' in msg:
+                self.float_bar.set_status(tr('实时监控中'))
+            elif '跳过' in msg or 'OCR' in msg:
+                self.float_bar.set_status(tr('实时监控中'))
+            else:
+                self.float_bar.set_status(msg)
 
     def on_error(self, err):
         self.status_label.setText(tr('错误: {err}', err=err))
